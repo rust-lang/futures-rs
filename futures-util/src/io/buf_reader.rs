@@ -57,7 +57,7 @@ impl<R: AsyncRead> BufReader<R> {
 }
 
 impl<R> BufReader<R> {
-    delegate_access_inner!(inner, R, ());
+    delegate_access_inner!(inner, R, (), "reader");
 
     /// Returns a reference to the internally buffered data.
     ///

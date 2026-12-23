@@ -1694,6 +1694,9 @@ pub trait StreamExt: Stream {
     /// allow direct interaction between the two objects (e.g. via
     /// `Sink::send_all`).
     ///
+    /// Both halves share an internal lock, so only one of them can poll the
+    /// underlying object at a time, even when they are used from different tasks.
+    ///
     /// This method is only available when the `std` or `alloc` feature of this
     /// library is activated, and it is activated by default.
     #[cfg(feature = "sink")]
