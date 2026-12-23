@@ -51,8 +51,7 @@ impl<W: AsyncWrite> LineWriter<W> {
         self.buf_writer.buffer()
     }
 
-    /// Acquires a reference to the underlying sink or stream that this combinator is
-    /// pulling from.
+    /// Acquires a reference to the underlying writer that this combinator is pulling from.
     pub fn get_ref(&self) -> &W {
         self.buf_writer.get_ref()
     }

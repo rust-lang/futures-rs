@@ -81,7 +81,7 @@ impl<R: AsyncRead> Take<R> {
         self.limit = limit
     }
 
-    delegate_access_inner!(inner, R, ());
+    delegate_access_inner!(inner, R, (), "reader");
 }
 
 impl<R: AsyncRead> AsyncRead for Take<R> {
