@@ -1,7 +1,9 @@
+use std::io;
+
 use futures::{
     executor::block_on,
     future::{Future, FutureExt},
-    io::{AsyncBufReadExt, AsyncRead, Cursor},
+    io::{AsyncBufReadExt, AsyncRead, BufReader, Cursor},
     stream::{self, StreamExt, TryStreamExt},
     task::Poll,
 };
@@ -82,4 +84,39 @@ fn maybe_pending() {
 fn issue2862() {
     let mut lines = futures::io::BufReader::new(IOErrorRead(false)).lines();
     assert!(block_on(lines.next()).unwrap().is_err())
+}
+
+struct Chunks(Vec<io::Result<&'static [u8]>>);
+
+impl AsyncRead for Chunks {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+        buf: &mut [u8],
+    ) -> Poll<io::Result<usize>> {
+        if self.0.is_empty() {
+            return Poll::Ready(Ok(0));
+        }
+        match self.0.remove(0) {
+            Ok(data) => {
+                buf[..data.len()].copy_from_slice(data);
+                Poll::Ready(Ok(data.len()))
+            }
+            Err(e) => Poll::Ready(Err(e)),
+        }
+    }
+}
+
+#[test]
+fn lines_after_read_error() {
+    let err = io::Error::new(io::ErrorKind::TimedOut, "timed out");
+    let reader = Chunks(vec![Ok(b"one\ntw"), Err(err), Ok(b"o\nthree\nfour\n")]);
+    let results: Vec<_> = block_on(BufReader::new(reader).lines().collect());
+
+    assert_eq!(results.len(), 5);
+    assert_eq!(results[0].as_ref().unwrap(), "one");
+    assert_eq!(results[1].as_ref().unwrap_err().kind(), io::ErrorKind::TimedOut);
+    assert_eq!(results[2].as_ref().unwrap(), "o");
+    assert_eq!(results[3].as_ref().unwrap(), "three");
+    assert_eq!(results[4].as_ref().unwrap(), "four");
 }
