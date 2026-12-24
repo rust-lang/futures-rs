@@ -1,4 +1,9 @@
-use std::{mem, pin::pin};
+use std::{
+    cell::Cell,
+    mem,
+    pin::{Pin, pin},
+    rc::Rc,
+};
 
 use futures::{
     channel::{mpsc, oneshot},
@@ -7,7 +12,7 @@ use futures::{
     join, pending, poll, select, select_biased,
     sink::SinkExt,
     stream,
-    stream::StreamExt,
+    stream::{Stream, StreamExt},
     stream_select,
     task::{Context, Poll},
     try_join,
@@ -359,6 +364,59 @@ fn stream_select() {
         assert!(results.iter().filter(|x| **x == 2).count() >= 299);
         assert!(results.iter().filter(|x| **x == 3).count() >= 299);
     });
+}
+
+#[test]
+fn stream_select_stops_polling_finished_stream() {
+    struct EndsOnce {
+        done: bool,
+        polled_again: Rc<Cell<bool>>,
+    }
+
+    impl Stream for EndsOnce {
+        type Item = u32;
+
+        fn poll_next(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<u32>> {
+            if self.done {
+                self.polled_again.set(true);
+            }
+            self.done = true;
+            Poll::Ready(None)
+        }
+    }
+
+    // The poll order is random, so run enough rounds for the finished stream to
+    // be polled in the same pass as a stream that yields an item.
+    for _ in 0..200 {
+        let polled_again = Rc::new(Cell::new(false));
+        let ends = EndsOnce { done: false, polled_again: polled_again.clone() };
+        let mut s = stream_select!(ends, stream::iter(0u32..3));
+        block_on(async { while s.next().await.is_some() {} });
+        assert!(!polled_again.get(), "finished stream was polled again");
+    }
+}
+
+#[test]
+fn stream_select_size_hint_saturates() {
+    let s = stream_select!(stream::repeat(1u8), stream::repeat(2u8));
+    assert_eq!(s.size_hint(), (usize::MAX, None));
+
+    struct MaxUpperHint;
+
+    impl Stream for MaxUpperHint {
+        type Item = u8;
+
+        fn poll_next(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<u8>> {
+            Poll::Ready(None)
+        }
+
+        fn size_hint(&self) -> (usize, Option<usize>) {
+            (0, Some(usize::MAX))
+        }
+    }
+
+    let s = stream_select!(MaxUpperHint, MaxUpperHint);
+    assert_eq!(s.size_hint(), (0, Some(usize::MAX)));
 }
 
 #[cfg_attr(not(target_pointer_width = "64"), ignore)]
