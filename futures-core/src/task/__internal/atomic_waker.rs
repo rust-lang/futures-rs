@@ -200,6 +200,28 @@ const REGISTERING: usize = 0b01;
 /// The waker currently registered with the `AtomicWaker` cell is being woken.
 const WAKING: usize = 0b10;
 
+/// Resets the `REGISTERING` bit if updating the waker panics, so that later
+/// calls to `register` or `wake` do not observe a stale lock.
+struct RegisterGuard<'a> {
+    atomic_waker: &'a AtomicWaker,
+    armed: bool,
+}
+
+impl Drop for RegisterGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            let state = self.atomic_waker.state.swap(WAITING, AcqRel);
+            if state == REGISTERING | WAKING {
+                // A concurrent `wake` left its notification with us while
+                // we held the lock, so wake the stored waker now.
+                let waker = unsafe { (*self.atomic_waker.waker.get()).take() };
+                if let Some(waker) = waker {
+                    waker.wake();
+                }
+            }
+        }
+    }
+}
 impl AtomicWaker {
     /// Create an `AtomicWaker`.
     pub const fn new() -> Self {
@@ -269,13 +291,20 @@ impl AtomicWaker {
         {
             WAITING => {
                 unsafe {
-                    // Locked acquired, update the waker cell
+                    // Locked acquired, update the waker cell. The guard releases
+                    // the lock if cloning or dropping a waker panics.
+                    let mut guard = RegisterGuard { atomic_waker: self, armed: true };
 
                     // Avoid cloning the waker if the old waker will awaken the same task.
                     match &*self.waker.get() {
                         Some(old_waker) if old_waker.will_wake(waker) => (),
-                        _ => *self.waker.get() = Some(waker.clone()),
+                        _ => {
+                            let old_waker = (*self.waker.get()).replace(waker.clone());
+                            drop(old_waker);
+                        }
                     }
+
+                    guard.armed = false;
 
                     // Release the lock. If the state transitioned to include
                     // the `WAKING` bit, this means that at least one wake has
