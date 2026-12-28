@@ -674,7 +674,9 @@ pub trait StreamExt: Stream {
         assert_future::<T, _>(Fold::new(self, f, init))
     }
 
-    /// Execute predicate over asynchronous stream, and return `true` if any element in stream satisfied a predicate.
+    /// Tests whether any item in the stream satisfies the predicate.
+    ///
+    /// If the stream is empty, the future resolves to `false` without calling the predicate.
     ///
     /// # Examples
     ///
@@ -685,6 +687,9 @@ pub trait StreamExt: Stream {
     /// let number_stream = stream::iter(0..10);
     /// let contain_three = number_stream.any(|i| async move { i == 3 });
     /// assert_eq!(contain_three.await, true);
+    ///
+    /// let empty = stream::empty::<i32>();
+    /// assert!(!empty.any(|_| async { true }).await);
     /// # });
     /// ```
     fn any<Fut, F>(self, f: F) -> Any<Self, Fut, F>
@@ -696,7 +701,9 @@ pub trait StreamExt: Stream {
         assert_future::<bool, _>(Any::new(self, f))
     }
 
-    /// Execute predicate over asynchronous stream, and return `true` if all element in stream satisfied a predicate.
+    /// Tests whether every item in the stream satisfies the predicate.
+    ///
+    /// If the stream is empty, the future resolves to `true` without calling the predicate.
     ///
     /// # Examples
     ///
@@ -707,6 +714,9 @@ pub trait StreamExt: Stream {
     /// let number_stream = stream::iter(0..10);
     /// let less_then_twenty = number_stream.all(|i| async move { i < 20 });
     /// assert_eq!(less_then_twenty.await, true);
+    ///
+    /// let empty = stream::empty::<i32>();
+    /// assert!(empty.all(|_| async { false }).await);
     /// # });
     /// ```
     fn all<Fut, F>(self, f: F) -> All<Self, Fut, F>
