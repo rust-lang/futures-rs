@@ -367,6 +367,113 @@ fn polled_only_once_at_most_per_iteration() {
 }
 
 #[test]
+fn deferred_wakes_bound_poll_work_and_preserve_progress() {
+    use std::{cell::RefCell, rc::Rc, task::Waker};
+
+    const COUNT: usize = 1024;
+    const MAX_POLLS: usize = 64;
+
+    let deferred = Rc::new(RefCell::new(Vec::<Waker>::new()));
+    let mut tasks = (0..COUNT)
+        .map(|i| {
+            let deferred = deferred.clone();
+            let mut first_poll = true;
+            future::poll_fn(move |cx| {
+                if first_poll {
+                    first_poll = false;
+                    // Simulate a runtime that defers child wakes until the
+                    // enclosing task returns control to the executor.
+                    deferred.borrow_mut().push(cx.waker().clone());
+                    Poll::Pending
+                } else {
+                    Poll::Ready(i)
+                }
+            })
+        })
+        .collect::<FuturesUnordered<_>>();
+
+    let (waker, wake_count) = futures_test::task::new_count_waker();
+    let mut cx = Context::from_waker(&waker);
+
+    assert!(tasks.poll_next_unpin(&mut cx).is_pending());
+    assert_eq!(deferred.borrow().len(), MAX_POLLS);
+    assert!(wake_count.get() > 0, "the unpolled children must be scheduled");
+
+    let mut seen = vec![false; COUNT];
+    for _ in 0..COUNT * 3 {
+        for child in deferred.borrow_mut().drain(..) {
+            child.wake();
+        }
+        match tasks.poll_next_unpin(&mut cx) {
+            Poll::Ready(Some(i)) => {
+                assert!(!seen[i], "a child was yielded twice");
+                seen[i] = true;
+            }
+            Poll::Ready(None) => {
+                assert!(seen.iter().all(|&completed| completed));
+                return;
+            }
+            Poll::Pending => {
+                assert!(deferred.borrow().len() <= MAX_POLLS);
+            }
+        }
+    }
+    panic!("the stream did not complete");
+}
+
+#[test]
+fn poll_budget_does_not_strand_unwoken_children() {
+    use std::{cell::Cell, rc::Rc};
+
+    const COUNT: usize = 257;
+    let polls = Rc::new(Cell::new(0));
+    let mut tasks = (0..COUNT)
+        .map(|_| {
+            let polls = polls.clone();
+            future::poll_fn(move |_| {
+                polls.set(polls.get() + 1);
+                Poll::<()>::Pending
+            })
+        })
+        .collect::<FuturesUnordered<_>>();
+    let (waker, wake_count) = futures_test::task::new_count_waker();
+    let mut cx = Context::from_waker(&waker);
+
+    for _ in 0..COUNT {
+        let previous_wakes = wake_count.get();
+        assert!(tasks.poll_next_unpin(&mut cx).is_pending());
+        if wake_count.get() == previous_wakes {
+            assert_eq!(polls.get(), COUNT);
+            return;
+        }
+    }
+    panic!("an idle stream kept waking its parent");
+}
+
+#[test]
+fn immediate_self_wakes_still_yield_early() {
+    use std::{cell::Cell, rc::Rc};
+
+    let polls = Rc::new(Cell::new(0));
+    let mut tasks = (0..1024)
+        .map(|_| {
+            let polls = polls.clone();
+            future::poll_fn(move |cx| {
+                polls.set(polls.get() + 1);
+                cx.waker().wake_by_ref();
+                Poll::<()>::Pending
+            })
+        })
+        .collect::<FuturesUnordered<_>>();
+    let (waker, wake_count) = futures_test::task::new_count_waker();
+    let mut cx = Context::from_waker(&waker);
+
+    assert!(tasks.poll_next_unpin(&mut cx).is_pending());
+    assert_eq!(polls.get(), 2);
+    assert!(wake_count.get() > 0);
+}
+
+#[test]
 fn clear() {
     let mut tasks = FuturesUnordered::from_iter(vec![future::ready(1), future::ready(2)]);
 

@@ -45,6 +45,13 @@ use self::task::Task;
 mod ready_to_run_queue;
 use self::ready_to_run_queue::{Dequeue, ReadyToRunQueue};
 
+// Bound the amount of work per poll_next even when a child wake is deferred
+// until after polling returns to the executor. This complements the immediate
+// self-wake heuristic below, which cannot observe deferred wakes.
+// A larger batch amortizes scheduling costs; a smaller batch bounds wasted
+// work once a runtime's cooperative budget is exhausted (see #3072).
+const MAX_POLLS_PER_CALL: usize = 64;
+
 /// A set of futures which may complete in any order.
 ///
 /// See [`FuturesOrdered`](crate::stream::FuturesOrdered) for a version of this
@@ -412,7 +419,7 @@ impl<Fut: Future> Stream for FuturesUnordered<Fut> {
     type Item = Fut::Output;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let len = self.len();
+        let max_polls = self.len().min(MAX_POLLS_PER_CALL);
 
         // Keep track of how many child futures we have polled,
         // in case we want to forcibly yield.
@@ -552,11 +559,12 @@ impl<Fut: Future> Stream for FuturesUnordered<Fut> {
                     bomb.queue.link(task);
 
                     // If a future yields, we respect it and yield here.
-                    // If all futures have been polled, we also yield here to
-                    // avoid starving other tasks waiting on the executor.
+                    // Also yield after a bounded batch of polls to avoid
+                    // starving other tasks when child wakes are deferred.
+                    // Never poll more than the number of futures in the set.
                     // (polling the same future twice per iteration may cause
                     // the problem: https://github.com/rust-lang/futures-rs/pull/2333)
-                    if yielded >= 2 || polled == len {
+                    if yielded >= 2 || polled == max_polls {
                         cx.waker().wake_by_ref();
                         return Poll::Pending;
                     }
