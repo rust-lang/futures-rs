@@ -2,8 +2,8 @@ use core::pin::Pin;
 use std::convert::Infallible;
 
 use futures::{
-    Stream,
-    stream::{self, Repeat, StreamExt, TryStreamExt, repeat},
+    Stream, future,
+    stream::{self, FusedStream, Repeat, StreamExt, TryStreamExt, repeat},
     task::Poll,
 };
 use futures_executor::block_on;
@@ -41,6 +41,23 @@ fn try_take_while_after_err() {
         .filter_map(|r| async move { r.ok() })
         .boxed();
     assert_eq!(Poll::Ready(None), s.poll_next_unpin(cx));
+}
+
+#[test]
+fn try_while_terminated_after_predicate_error() {
+    fn check(mut s: impl FusedStream<Item = Result<i32, i32>> + Unpin) {
+        let cx = &mut noop_context();
+        assert_eq!(s.poll_next_unpin(cx), Poll::Ready(Some(Err(1))));
+        assert_eq!(s.poll_next_unpin(cx), Poll::Ready(Some(Err(2))));
+        assert_eq!(s.poll_next_unpin(cx), Poll::Ready(None));
+        assert!(s.is_terminated());
+        assert_eq!(s.size_hint(), (0, Some(0)));
+    }
+
+    let input = || stream::iter([Ok(1), Ok(2)]).fuse();
+    let predicate = |x: &i32| future::ready(Err(*x));
+    check(input().try_take_while(predicate));
+    check(input().try_skip_while(predicate));
 }
 
 #[test]
