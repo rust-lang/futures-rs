@@ -99,12 +99,13 @@ where
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), E>> {
         let mut this = self.project();
 
-        let item = match this.state.as_mut().as_pin_mut() {
+        let result = match this.state.as_mut().as_pin_mut() {
             None => return Poll::Ready(Ok(())),
-            Some(fut) => ready!(fut.poll(cx))?,
+            Some(fut) => ready!(fut.poll(cx)),
         };
+        // Clear the completed future before propagating a conversion error.
         this.state.set(None);
-        this.sink.start_send(item)?;
+        this.sink.start_send(result?)?;
         Poll::Ready(Ok(()))
     }
 }
