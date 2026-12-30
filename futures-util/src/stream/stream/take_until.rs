@@ -145,7 +145,8 @@ where
             return (0, Some(0));
         }
 
-        self.stream.size_hint()
+        let (lower, upper) = self.stream.size_hint();
+        (if self.free { lower } else { 0 }, upper)
     }
 }
 
