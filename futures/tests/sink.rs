@@ -408,6 +408,50 @@ fn with_implements_clone() {
     assert_eq!(block_on(rx.collect::<Vec<_>>()), vec![false, true, false, true, false]);
 }
 
+#[test]
+fn buffer_resumes_pending_close_without_polling_ready() {
+    #[derive(Default)]
+    struct Connection {
+        closing: bool,
+        sent: Vec<i32>,
+    }
+
+    impl Sink<i32> for Connection {
+        type Error = ();
+
+        fn poll_ready(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), ()>> {
+            Poll::Ready(if self.closing { Err(()) } else { Ok(()) })
+        }
+
+        fn start_send(mut self: Pin<&mut Self>, item: i32) -> Result<(), ()> {
+            self.sent.push(item);
+            Ok(())
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), ()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_close(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), ()>> {
+            if self.closing {
+                return Poll::Ready(Ok(()));
+            }
+            self.closing = true;
+            cx.waker().wake_by_ref();
+            Poll::Pending
+        }
+    }
+
+    for capacity in [0, 2] {
+        let mut sink = Connection::default().buffer(capacity);
+        block_on(sink.feed(42)).unwrap();
+        let mut cx = Context::from_waker(task::noop_waker_ref());
+        assert_eq!(sink.poll_close_unpin(&mut cx), Poll::Pending);
+        assert_eq!(sink.get_ref().sent, [42]);
+        assert_eq!(sink.poll_close_unpin(&mut cx), Poll::Ready(Ok(())));
+    }
+}
+
 // test that a buffer is a no-nop around a sink that always accepts sends
 #[test]
 fn buffer_noop() {
