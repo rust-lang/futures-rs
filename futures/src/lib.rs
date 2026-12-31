@@ -117,8 +117,22 @@ pub use futures_util::future::{FutureExt, TryFutureExt};
 #[doc(inline)]
 pub use futures_util::io;
 #[cfg(feature = "alloc")]
+#[cfg(not(doc))]
 #[doc(inline)]
 pub use futures_util::lock;
+// Inline the items separately so rustdoc retains their individual feature gates.
+#[cfg(feature = "alloc")]
+#[cfg(doc)]
+#[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
+pub mod lock {
+    //! Futures-powered synchronization primitives.
+    //!
+    //! This module is only available when the `std` or `alloc` feature of this
+    //! library is activated, and it is activated by default.
+
+    #[doc(inline)]
+    pub use futures_util::lock::*;
+}
 #[cfg(feature = "std")]
 #[cfg(feature = "async-await")]
 pub use futures_util::select;
