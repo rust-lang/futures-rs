@@ -98,10 +98,16 @@ where
 
     fn size_hint(&self) -> (usize, Option<usize>) {
         if self.is_done_taking() {
-            (0, Some(0))
-        } else {
-            self.stream.size_hint() // can't know a lower bound, due to the predicate
+            return (0, Some(0));
         }
+
+        let pending_len = usize::from(self.state.is_future());
+        let (_, upper) = self.stream.size_hint();
+        let upper = match upper {
+            Some(x) => x.checked_add(pending_len),
+            None => None,
+        };
+        (0, upper)
     }
 }
 

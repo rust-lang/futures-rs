@@ -13,7 +13,10 @@ use futures::{
 };
 use futures_core::Stream;
 use futures_executor::ThreadPool;
-use futures_test::task::noop_context;
+use futures_test::{
+    assert_stream_done, assert_stream_next, assert_stream_pending, future::FutureTestExt,
+    task::noop_context,
+};
 
 #[test]
 fn select() {
@@ -68,6 +71,24 @@ fn scan() {
 
         assert_eq!(values, state);
     });
+}
+
+#[test]
+fn scan_size_hint() {
+    let mut s = stream::iter(0..3).scan((), |(), _| future::ready(None::<((), i32)>));
+    assert_eq!(s.size_hint(), (0, Some(3)));
+    assert_stream_done!(s);
+    assert_eq!(s.size_hint(), (0, Some(0)));
+}
+
+#[test]
+fn scan_size_hint_with_pending_item() {
+    let mut s = stream::iter(0..1).scan((), |(), i| future::ready(Some(((), i))).pending_once());
+    assert_stream_pending!(s);
+    // The input is exhausted, but the pending future can still yield an item.
+    assert_eq!(s.size_hint(), (0, Some(1)));
+    assert_stream_next!(s, 0);
+    assert_eq!(s.size_hint(), (0, Some(0)));
 }
 
 #[test]
@@ -404,6 +425,20 @@ fn flatten_unordered() {
         .unwrap();
 
     block_on(empty_state_move_handle);
+}
+
+#[test]
+fn take_until_size_hint() {
+    let mut s = stream::iter(0..3).take_until(future::ready(()));
+    assert_eq!(s.size_hint(), (0, Some(3)));
+    assert_stream_done!(s);
+    assert_eq!(s.size_hint(), (0, Some(0)));
+
+    let mut s = stream::iter(0..3).take_until(future::pending::<()>());
+    assert_stream_next!(s, 0);
+    assert_eq!(s.size_hint(), (0, Some(2)));
+    assert!(s.take_future().is_some());
+    assert_eq!(s.size_hint(), (2, Some(2)));
 }
 
 #[test]
