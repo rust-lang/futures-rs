@@ -101,7 +101,7 @@ impl<W: AsyncWrite> BufWriter<W> {
 }
 
 impl<W> BufWriter<W> {
-    delegate_access_inner!(inner, W, ());
+    delegate_access_inner!(inner, W, (), "writer");
 
     /// Returns a reference to the internally buffered data.
     pub fn buffer(&self) -> &[u8] {

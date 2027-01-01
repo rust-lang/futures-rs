@@ -9,13 +9,13 @@ use futures_io::{AsyncRead, AsyncWrite, IoSlice, IoSliceMut};
 
 use crate::lock::BiLock;
 
-/// The readable half of an object returned from `AsyncRead::split`.
+/// The readable half of an object returned from [`super::AsyncReadExt::split`].
 #[derive(Debug)]
 pub struct ReadHalf<T> {
     handle: BiLock<T>,
 }
 
-/// The writable half of an object returned from `AsyncRead::split`.
+/// The writable half of an object returned from [`super::AsyncReadExt::split`].
 #[derive(Debug)]
 pub struct WriteHalf<T> {
     handle: BiLock<T>,
