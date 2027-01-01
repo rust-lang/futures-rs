@@ -194,6 +194,31 @@ fn test_buffered_reader_seek_relative() {
 }
 
 #[test]
+fn test_buffered_reader_seek_relative_minimum_offset() {
+    block_on(async {
+        let mut inner = futures::io::Cursor::new(&b"ab"[..]);
+        inner.set_position(1_u64 << 63);
+        let mut reader = pin!(BufReader::new(inner));
+
+        reader.as_mut().seek_relative(i64::MIN).await.unwrap();
+        assert_eq!(reader.as_mut().fill_buf().await.unwrap(), b"ab");
+    });
+}
+
+#[test]
+fn test_buffered_reader_seek_relative_minimum_offset_before_start() {
+    block_on(async {
+        let inner = futures::io::Cursor::new(&b"ab"[..]);
+        let mut reader = pin!(BufReader::new(inner));
+        assert_eq!(reader.as_mut().fill_buf().await.unwrap(), b"ab");
+
+        let err = reader.as_mut().seek_relative(i64::MIN).await.unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(reader.as_mut().fill_buf().await.unwrap(), b"ab");
+    });
+}
+
+#[test]
 fn test_buffered_reader_invalidated_after_read() {
     block_on(async {
         let inner: &[u8] = &[5, 6, 7, 0, 1, 2, 3, 4];
