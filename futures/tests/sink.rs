@@ -317,6 +317,22 @@ fn with_flush() {
 
 // test simple use of with to change data
 #[test]
+fn with_close_after_conversion_error() {
+    let (tx, mut rx) = mpsc::channel(1);
+    let mut sink = pin!(
+        tx.sink_map_err(|_| "send")
+            .with(|item: i32| async move { if item < 0 { Err("conversion") } else { Ok(item) } })
+    );
+
+    block_on(sink.send(1)).unwrap();
+    assert_eq!(block_on(sink.send(-1)), Err("conversion"));
+    block_on(sink.close()).unwrap();
+
+    sassert_next(&mut rx, 1);
+    assert_eq!(rx.poll_next_unpin(&mut panic_context()), Poll::Ready(None));
+}
+
+#[test]
 fn with_as_map() {
     let mut sink = Vec::new().with(|item| future::ok::<i32, Infallible>(item * 2));
     block_on(sink.send(0)).unwrap();
