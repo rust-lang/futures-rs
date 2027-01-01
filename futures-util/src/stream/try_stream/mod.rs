@@ -1039,6 +1039,8 @@ pub trait TryStreamExt: TryStream {
     /// satisfy the predicate. Exits early if an `Err` is encountered or if an `Ok` item is found
     /// that does not satisfy the predicate.
     ///
+    /// If the stream is empty, the future resolves to `Ok(true)` without calling the predicate.
+    ///
     /// # Examples
     ///
     /// ```
@@ -1053,6 +1055,9 @@ pub trait TryStreamExt: TryStream {
     /// let stream_with_errors = stream::iter([Ok(1), Err("err"), Ok(3)]);
     /// let positive = stream_with_errors.try_all(|i| async move { i > 0 });
     /// assert_eq!(positive.await, Err("err"));
+    ///
+    /// let empty = stream::empty::<Result<i32, Infallible>>();
+    /// assert_eq!(empty.try_all(|_| async { false }).await, Ok(true));
     /// # });
     /// ```
     fn try_all<Fut, F>(self, f: F) -> TryAll<Self, Fut, F>
@@ -1068,6 +1073,8 @@ pub trait TryStreamExt: TryStream {
     /// satisfy the predicate. Exits early if an `Err` is encountered or if an `Ok` item is found
     /// that satisfies the predicate.
     ///
+    /// If the stream is empty, the future resolves to `Ok(false)` without calling the predicate.
+    ///
     /// # Examples
     ///
     /// ```
@@ -1082,6 +1089,9 @@ pub trait TryStreamExt: TryStream {
     /// let stream_with_errors = stream::iter([Ok(1), Err("err"), Ok(3)]);
     /// let contain_three = stream_with_errors.try_any(|i| async move { i == 3 });
     /// assert_eq!(contain_three.await, Err("err"));
+    ///
+    /// let empty = stream::empty::<Result<i32, Infallible>>();
+    /// assert_eq!(empty.try_any(|_| async { true }).await, Ok(false));
     /// # });
     /// ```
     fn try_any<Fut, F>(self, f: F) -> TryAny<Self, Fut, F>
