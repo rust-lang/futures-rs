@@ -1,8 +1,10 @@
 use std::{
     cell::{Cell, RefCell},
+    future::Future,
     panic::AssertUnwindSafe,
+    pin::Pin,
     rc::Rc,
-    task::Poll,
+    task::{Context, Poll},
     thread,
 };
 
@@ -257,7 +259,32 @@ fn panic_while_poll() {
     }))
     .unwrap_err();
 
-    block_on(fut);
+    fut.now_or_never();
+}
+
+#[test]
+#[should_panic(expected = "inner future panicked during poll")]
+fn panic_while_dropping_completed_future() {
+    struct PanicOnDrop;
+
+    impl Future for PanicOnDrop {
+        type Output = ();
+        fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> {
+            Poll::Ready(())
+        }
+    }
+
+    impl Drop for PanicOnDrop {
+        fn drop(&mut self) {
+            panic!("test");
+        }
+    }
+
+    let fut = PanicOnDrop.shared();
+    let fut_captured = fut.clone();
+    assert!(std::panic::catch_unwind(AssertUnwindSafe(|| block_on(fut_captured))).is_err());
+
+    fut.now_or_never();
 }
 
 #[test]

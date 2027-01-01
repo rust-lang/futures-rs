@@ -336,13 +336,13 @@ where
             };
 
             let poll_result = future.poll(&mut cx);
-            reset.did_not_panic = true;
 
             match poll_result {
                 Poll::Pending => {
                     if inner.notifier.state.compare_exchange(POLLING, IDLE, SeqCst, SeqCst).is_ok()
                     {
                         // Success
+                        reset.did_not_panic = true;
                         drop(reset);
                         this.inner = Some(inner);
                         return Poll::Pending;
@@ -355,8 +355,10 @@ where
         };
 
         unsafe {
+            // This drops the completed future, which may panic.
             *inner.future_or_output.get() = FutureOrOutput::Output(output);
         }
+        reset.did_not_panic = true;
 
         inner.notifier.state.store(COMPLETE, SeqCst);
 
