@@ -1,4 +1,4 @@
-use alloc::sync::Arc;
+use alloc::{collections::BTreeSet, sync::Arc};
 use core::{
     cell::UnsafeCell,
     fmt,
@@ -26,7 +26,7 @@ use slab::Slab;
 /// indefinitely.
 pub struct Mutex<T: ?Sized> {
     state: AtomicUsize,
-    waiters: StdMutex<Slab<Waiter>>,
+    waiters: StdMutex<Waiters>,
     value: UnsafeCell<T>,
 }
 
@@ -73,6 +73,35 @@ impl Waiter {
     }
 }
 
+struct Waiters {
+    slots: Slab<Waiter>,
+    // Keep occupied keys in slab order so finding the first skips vacant slots.
+    occupied: BTreeSet<usize>,
+}
+
+impl Waiters {
+    const fn new() -> Self {
+        Self { slots: Slab::new(), occupied: BTreeSet::new() }
+    }
+
+    fn insert(&mut self, waiter: Waiter) -> usize {
+        let key = self.slots.insert(waiter);
+        self.occupied.insert(key);
+        key
+    }
+
+    fn remove(&mut self, key: usize) -> Waiter {
+        self.occupied.remove(&key);
+        self.slots.remove(key)
+    }
+
+    fn wake_first(&mut self) {
+        if let Some(&key) = self.occupied.first() {
+            self.slots[key].wake();
+        }
+    }
+}
+
 const IS_LOCKED: usize = 1 << 0;
 const HAS_WAITERS: usize = 1 << 1;
 
@@ -81,7 +110,7 @@ impl<T> Mutex<T> {
     pub const fn new(t: T) -> Self {
         Self {
             state: AtomicUsize::new(0),
-            waiters: StdMutex::new(Slab::new()),
+            waiters: StdMutex::new(Waiters::new()),
             value: UnsafeCell::new(t),
         }
     }
@@ -173,13 +202,11 @@ impl<T: ?Sized> Mutex<T> {
                     // wake up to acquire the lock. Wake up another
                     // waiter.
                     if wake_another {
-                        if let Some((_i, waiter)) = waiters.iter_mut().next() {
-                            waiter.wake();
-                        }
+                        waiters.wake_first();
                     }
                 }
             }
-            if waiters.is_empty() {
+            if waiters.slots.is_empty() {
                 self.state.fetch_and(!HAS_WAITERS, Ordering::Relaxed); // released by mutex unlock
             }
         }
@@ -191,9 +218,7 @@ impl<T: ?Sized> Mutex<T> {
         let old_state = self.state.fetch_and(!IS_LOCKED, Ordering::AcqRel);
         if (old_state & HAS_WAITERS) != 0 {
             let mut waiters = self.waiters.lock().unwrap();
-            if let Some((_i, waiter)) = waiters.iter_mut().next() {
-                waiter.wake();
-            }
+            waiters.wake_first();
         }
     }
 }
@@ -245,11 +270,11 @@ impl<T: ?Sized> Future for OwnedMutexLockFuture<T> {
             let mut waiters = mutex.waiters.lock().unwrap();
             if this.wait_key == WAIT_KEY_NONE {
                 this.wait_key = waiters.insert(Waiter::Waiting(cx.waker().clone()));
-                if waiters.len() == 1 {
+                if waiters.slots.len() == 1 {
                     mutex.state.fetch_or(HAS_WAITERS, Ordering::Relaxed); // released by mutex unlock
                 }
             } else {
-                waiters[this.wait_key].register(cx.waker());
+                waiters.slots[this.wait_key].register(cx.waker());
             }
         }
 
@@ -355,11 +380,11 @@ impl<'a, T: ?Sized> Future for MutexLockFuture<'a, T> {
             let mut waiters = mutex.waiters.lock().unwrap();
             if self.wait_key == WAIT_KEY_NONE {
                 self.wait_key = waiters.insert(Waiter::Waiting(cx.waker().clone()));
-                if waiters.len() == 1 {
+                if waiters.slots.len() == 1 {
                     mutex.state.fetch_or(HAS_WAITERS, Ordering::Relaxed); // released by mutex unlock
                 }
             } else {
-                waiters[self.wait_key].register(cx.waker());
+                waiters.slots[self.wait_key].register(cx.waker());
             }
         }
 
@@ -550,9 +575,34 @@ unsafe impl<T: ?Sized + Sync, U: ?Sized + Sync> Sync for MappedMutexGuard<'_, T,
 
 #[cfg(test)]
 mod tests {
-    use std::format;
+    use alloc::{format, vec::Vec};
 
     use super::*;
+    use crate::task::noop_waker_ref;
+
+    #[test]
+    fn wakes_waiters_after_vacant_slots() {
+        let mutex = Arc::new(Mutex::new(()));
+        let guard = mutex.try_lock().unwrap();
+        let mut cx = Context::from_waker(noop_waker_ref());
+
+        let mut cancelled = Vec::new();
+        for _ in 0..64 {
+            let mut waiter = mutex.lock();
+            assert!(Pin::new(&mut waiter).poll(&mut cx).is_pending());
+            cancelled.push(waiter);
+        }
+        let mut first = mutex.lock();
+        let mut second = mutex.clone().lock_owned();
+        assert!(Pin::new(&mut first).poll(&mut cx).is_pending());
+        assert!(Pin::new(&mut second).poll(&mut cx).is_pending());
+
+        drop(cancelled);
+        drop(guard);
+        // Cancelling the notified waiter must hand off to the next waiter.
+        drop(first);
+        assert!(Pin::new(&mut second).poll(&mut cx).is_ready());
+    }
 
     #[test]
     fn test_mutex_guard_debug_not_recurse() {
