@@ -71,6 +71,23 @@ fn send_recv_no_buffer() {
 }
 
 #[test]
+fn try_send_keeps_poll_ready_waker() {
+    let (waker, counter) = new_count_waker();
+    let mut cx = Context::from_waker(&waker);
+
+    let (mut tx, mut rx) = mpsc::channel::<i32>(0);
+    tx.try_send(1).unwrap();
+    assert!(tx.poll_ready(&mut cx).is_pending());
+
+    // A failed try_send while the sender is parked must not drop the waker
+    // registered by poll_ready.
+    assert!(tx.try_send(2).unwrap_err().is_full());
+
+    assert_eq!(rx.try_recv(), Ok(1));
+    assert_eq!(counter, 1);
+}
+
+#[test]
 fn send_shared_recv() {
     let (mut tx1, rx) = mpsc::channel::<i32>(16);
     let mut rx = block_on_stream(rx);
