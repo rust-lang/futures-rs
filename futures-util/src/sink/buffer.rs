@@ -97,8 +97,10 @@ impl<Si: Sink<Item>, Item> Sink<Item> for Buffer<Si, Item> {
     }
 
     fn poll_close(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
-        ready!(self.as_mut().try_empty_buffer(cx))?;
-        debug_assert!(self.buf.is_empty());
+        // Once close has started, the inner sink may no longer accept poll_ready.
+        if !self.buf.is_empty() {
+            ready!(self.as_mut().try_empty_buffer(cx))?;
+        }
         self.project().sink.poll_close(cx)
     }
 }
