@@ -54,6 +54,7 @@ pub(crate) fn stream_select(input: TokenStream) -> Result<TokenStream, syn::Erro
                         let mut #field_idents_2 = false;
                     )*
                     let mut any_pending = false;
+                    let mut ready_item = None;
                     {
                         let mut stream_array = [#(#field_idents.as_mut().map(|f| StreamEnum::#generic_idents(f)).unwrap_or(StreamEnum::None)),*];
                         __futures_crate::async_await::shuffle(&mut stream_array);
@@ -64,7 +65,8 @@ pub(crate) fn stream_select(input: TokenStream) -> Result<TokenStream, syn::Erro
                             } else {
                                 match __futures_crate::stream::Stream::poll_next(::std::pin::Pin::new(&mut s), cx) {
                                     r @ __futures_crate::task::Poll::Ready(Some(_)) => {
-                                        return r;
+                                        ready_item = Some(r);
+                                        break;
                                     },
                                     __futures_crate::task::Poll::Pending => {
                                         any_pending = true;
@@ -86,20 +88,25 @@ pub(crate) fn stream_select(input: TokenStream) -> Result<TokenStream, syn::Erro
                             *#field_idents = None;
                         }
                     )*
-                    if any_pending {
-                        __futures_crate::task::Poll::Pending
-                    } else {
-                        __futures_crate::task::Poll::Ready(None)
+                    match ready_item {
+                        Some(ready) => ready,
+                        None => {
+                            if any_pending {
+                                __futures_crate::task::Poll::Pending
+                            } else {
+                                __futures_crate::task::Poll::Ready(None)
+                            }
+                        }
                     }
                 }
 
                 fn size_hint(&self) -> (usize, Option<usize>) {
-                    let mut s = (0, Some(0));
+                    let mut s: (usize, Option<usize>) = (0, Some(0));
                     #(
                         if let Some(new_hint) = self.#field_indices.as_ref().map(|s| s.size_hint()) {
-                            s.0 += new_hint.0;
+                            s.0 = s.0.saturating_add(new_hint.0);
                             // We can change this out for `.zip` when the MSRV is 1.46.0 or higher.
-                            s.1 = s.1.and_then(|a| new_hint.1.map(|b| a + b));
+                            s.1 = s.1.and_then(|a| new_hint.1.map(|b| a.saturating_add(b)));
                         }
                     )*
                     s
