@@ -2,7 +2,7 @@ use core::{num::NonZeroUsize, pin::Pin};
 
 use futures_core::{
     future::TryFuture,
-    stream::{Stream, TryStream},
+    stream::{FusedStream, Stream, TryStream},
     task::{Context, Poll},
 };
 #[cfg(feature = "sink")]
@@ -73,6 +73,17 @@ where
         // If more values are still coming from the stream, we're not done yet
         if this.stream.is_done() { Poll::Ready(None) } else { Poll::Pending }
     }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let queue_len = self.in_progress_queue.len();
+        let (lower, upper) = self.stream.size_hint();
+        let lower = lower.saturating_add(queue_len);
+        let upper = match upper {
+            Some(x) => x.checked_add(queue_len),
+            None => None,
+        };
+        (lower, upper)
+    }
 }
 
 // Forwarding impl of Sink from the underlying stream
@@ -85,4 +96,14 @@ where
     type Error = E;
 
     delegate_sink!(stream, Item);
+}
+
+impl<St> FusedStream for TryBufferUnordered<St>
+where
+    St: TryStream,
+    St::Ok: TryFuture<Error = St::Error>,
+{
+    fn is_terminated(&self) -> bool {
+        self.stream.is_done() && self.in_progress_queue.is_terminated()
+    }
 }

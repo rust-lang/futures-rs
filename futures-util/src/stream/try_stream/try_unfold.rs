@@ -3,7 +3,7 @@ use core::{fmt, pin::Pin};
 use futures_core::{
     future::TryFuture,
     ready,
-    stream::Stream,
+    stream::{FusedStream, Stream},
     task::{Context, Poll},
 };
 use pin_project_lite::pin_project;
@@ -121,5 +121,15 @@ where
                 }
             }
         }
+    }
+}
+
+impl<T, F, Fut, Item> FusedStream for TryUnfold<T, F, Fut>
+where
+    F: FnMut(T) -> Fut,
+    Fut: TryFuture<Ok = Option<(Item, T)>>,
+{
+    fn is_terminated(&self) -> bool {
+        self.state.is_none() && self.fut.is_none()
     }
 }
