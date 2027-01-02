@@ -181,3 +181,63 @@ fn try_any() {
         assert_eq!(Err("err"), any);
     });
 }
+
+#[test]
+fn try_unfold_is_terminated() {
+    use futures::future::ready;
+    use futures::stream::FusedStream;
+
+    let mut s =
+        stream::try_unfold(0, |n| ready(Ok::<_, ()>(if n < 1 { Some((n, n + 1)) } else { None })));
+    assert!(!s.is_terminated());
+    block_on(async {
+        assert_eq!(s.next().await, Some(Ok(0)));
+        assert!(!s.is_terminated());
+        assert_eq!(s.next().await, None);
+    });
+    assert!(s.is_terminated());
+
+    // An error also terminates the stream.
+    let mut s = stream::try_unfold(0, |_| ready(Err::<Option<(i32, i32)>, _>("bad")));
+    block_on(async {
+        assert_eq!(s.next().await, Some(Err("bad")));
+        assert_eq!(s.next().await, None);
+    });
+    assert!(s.is_terminated());
+}
+
+#[test]
+fn try_buffered_is_terminated_and_size_hint() {
+    use futures::future::ready;
+    use futures::stream::FusedStream;
+
+    let mut s =
+        stream::iter(vec![Ok::<_, ()>(ready(Ok::<_, ()>(1))), Ok(ready(Ok(2)))]).try_buffered(1);
+    assert!(!s.is_terminated());
+    assert_eq!(s.size_hint(), (2, Some(2)));
+    block_on(async {
+        assert_eq!(s.next().await, Some(Ok(1)));
+        assert_eq!(s.next().await, Some(Ok(2)));
+        assert_eq!(s.next().await, None);
+    });
+    assert!(s.is_terminated());
+    assert_eq!(s.size_hint(), (0, Some(0)));
+}
+
+#[test]
+fn try_buffer_unordered_is_terminated_and_size_hint() {
+    use futures::future::ready;
+    use futures::stream::FusedStream;
+
+    let mut s = stream::iter(vec![Ok::<_, ()>(ready(Ok::<_, ()>(1))), Ok(ready(Ok(2)))])
+        .try_buffer_unordered(1);
+    assert!(!s.is_terminated());
+    assert_eq!(s.size_hint(), (2, Some(2)));
+    block_on(async {
+        assert_eq!(s.next().await, Some(Ok(1)));
+        assert_eq!(s.next().await, Some(Ok(2)));
+        assert_eq!(s.next().await, None);
+    });
+    assert!(s.is_terminated());
+    assert_eq!(s.size_hint(), (0, Some(0)));
+}
