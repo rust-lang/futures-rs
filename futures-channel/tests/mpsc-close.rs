@@ -334,3 +334,25 @@ fn bounded_try_recv_after_none() {
     // Closed received, check we can call `try_next` again.
     assert_eq!(Err(TryRecvError::Closed), rx.try_recv());
 }
+
+#[test]
+fn unbounded_receiver_debug_closed() {
+    let (tx, mut rx) = mpsc::unbounded::<String>();
+    assert_eq!(format!("{rx:?}"), "Receiver { closed: false }");
+
+    drop(tx);
+    assert_eq!(format!("{rx:?}"), "Receiver { closed: true }");
+    assert_eq!(Err(TryRecvError::Closed), rx.try_recv());
+    assert_eq!(format!("{rx:?}"), "Receiver { closed: true }");
+}
+
+#[test]
+fn bounded_receiver_debug_closed() {
+    let (tx, mut rx) = mpsc::channel::<String>(0);
+    assert_eq!(format!("{rx:?}"), "Receiver { closed: false }");
+
+    drop(tx);
+    assert_eq!(format!("{rx:?}"), "Receiver { closed: true }");
+    assert_eq!(Err(TryRecvError::Closed), rx.try_recv());
+    assert_eq!(format!("{rx:?}"), "Receiver { closed: true }");
+}
