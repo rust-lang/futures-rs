@@ -1212,7 +1212,7 @@ impl<T> fmt::Debug for Receiver<T> {
         let closed = if let Some(ref inner) = self.inner {
             decode_state(inner.state.load(SeqCst)).is_closed()
         } else {
-            false
+            true
         };
 
         f.debug_struct("Receiver").field("closed", &closed).finish()
@@ -1381,7 +1381,7 @@ impl<T> fmt::Debug for UnboundedReceiver<T> {
         let closed = if let Some(ref inner) = self.inner {
             decode_state(inner.state.load(SeqCst)).is_closed()
         } else {
-            false
+            true
         };
 
         f.debug_struct("Receiver").field("closed", &closed).finish()
